@@ -225,7 +225,7 @@ footer p{margin-top:18px;color:var(--ink-3);font-size:14px;max-width:44ch}
   <section class="sec">
     <h2 class="h2">Условия</h2>
     <ul class="menu num">
-      <li><span>Заезд</span><span>с 15:00</span></li>
+      <li><span>Заезд</span><span>с 14:00</span></li>
       <li><span>Выезд</span><span>до 12:00</span></li>
       <li><span>Минимальный срок</span><span>2 суток</span></li>
       <li><span>Залог</span><span>5 000 ₽, обязательно</span></li>
@@ -253,7 +253,7 @@ footer p{margin-top:18px;color:var(--ink-3);font-size:14px;max-width:44ch}
 <main id="v-book" class="view">
   <div class="book-head">
     <h2>Даты и гости</h2>
-    <p class="num">12 000 ₽ за сутки, минимум 2 суток. Заезд с 15:00, выезд до 12:00.</p>
+    <p class="num">12 000 ₽ за сутки, минимум 2 суток. Заезд с 14:00, выезд до 12:00.</p>
   </div>
   <div class="step">
     <div class="step-t"><h3>Даты</h3><span class="hint" id="cal-hint"></span></div>
@@ -502,7 +502,7 @@ function updateBar(){
 const PHONE_RE = /^\+?[\d\s\-()]{10,18}$/;
 function openForm(){
   const n = nights();
-  const rows = [["Заезд", `${human(S.ci)}, с 15:00`], ["Выезд", `${human(S.co)}, до 12:00`],
+  const rows = [["Заезд", `${human(S.ci)}, с 14:00`], ["Выезд", `${human(S.co)}, до 12:00`],
     ["Дом", `${n} ${plural(n,"сутки","суток","суток")} × ${rub(HOUSE.price)}`], ["Гостей", S.guests]];
   if (S.bath) rows.push(["Баня и чан", `${S.bath} × ${rub(BATH_PRICE)}`]);
   if (S.pet) rows.push(["Питомец", `от ${rub(PET_PRICE)}`]);
@@ -539,9 +539,46 @@ function send(name, phone){
   const payload = { v:1, h:HOUSE.id, ci:S.ci, n:nights(), g:S.guests, bath:S.bath, pet:S.pet ? 1 : 0, name, phone };
   if (inTelegram) {
     try { tg.sendData(JSON.stringify(payload)); return; }
-    catch (e) { $("#done-text").textContent = "Откройте приложение кнопкой «Открыть приложение» внизу чата бота, тогда заявка уйдёт хозяину."; }
+    catch (e) { /* отправим заявку напрямую в ту же базу */ }
   }
-  show("done");
+  const ctl = window.AbortController ? new AbortController() : null;
+  const timer = setTimeout(() => ctl && ctl.abort(), 8000);
+  fetch(DB_URL + "/rest/v1/rpc/create_request", {
+    method:"POST",
+    headers:{ "apikey":DB_KEY, "Authorization":"Bearer " + DB_KEY, "Content-Type":"application/json" },
+    body:JSON.stringify({
+      p_resource: HOUSE.id,
+      p_check_in: S.ci,
+      p_check_out: S.co,
+      p_guests: S.guests,
+      p_bath: S.bath,
+      p_pet: !!S.pet,
+      p_name: name,
+      p_phone: phone,
+      p_comment: "Заявка из мини-приложения.",
+      p_source: "miniapp"
+    }),
+    signal: ctl ? ctl.signal : undefined
+  }).then(r => r.text().then(t => {
+    let d=null; try { d=t?JSON.parse(t):null; } catch(e){}
+    if (!r.ok) throw new Error((d && (d.message || d.hint)) || ("HTTP "+r.status));
+    return d;
+  })).then(num => {
+    $("#done-text").textContent = "Заявка №" + num + " отправлена хозяину. Даты закреплены в общем календаре.";
+    show("done");
+    loadBusy();
+  }).catch(err => {
+    const key = String(err && err.message || "").trim();
+    if (key === "busy") {
+      S.ci = null; S.co = null;
+      show("book");
+      $("#cal-msg").textContent = "Эти даты только что заняли. Выберите, пожалуйста, другие.";
+      loadBusy();
+      return;
+    }
+    $("#done-text").textContent = "Не получилось отправить заявку. Откройте приложение кнопкой «Открыть приложение» внизу чата бота.";
+    show("done");
+  }).finally(() => clearTimeout(timer));
 }
 $("#bar-btn").onclick = () => { if (S.view === "book") openForm(); else if (S.view === "form") submit(); };
 
